@@ -51,6 +51,7 @@ namespace CaterpillarOverlay
         public Color BorderColor;
         public bool DefaultOn;
         public bool IsCustom;
+        public Brush PictureBrush;                 // the body with a picture on it, or null for a plain colour
 
         public MonsterPreset(string key, TraitFlags traits, string name, string desc, Color bodyColor, Color borderColor, bool defaultOn, bool isCustom)
         {
@@ -166,7 +167,7 @@ namespace CaterpillarOverlay
     {
         public MonsterPreset Preset;
         public TraitFlags Traits { get { return Preset.Traits; } }
-        public SolidColorBrush BodyBrush;
+        public Brush BodyBrush;
         public Pen BorderPen;
 
         public LegState[] Legs;
@@ -212,7 +213,7 @@ namespace CaterpillarOverlay
         public Monster(MonsterPreset preset, int seedIndex, Platform startPlat, double startX, double screenH, Random rng)
         {
             Preset = preset;
-            BodyBrush = new SolidColorBrush(preset.BodyColor);
+            BodyBrush = preset.PictureBrush ?? new SolidColorBrush(preset.BodyColor);
             BodyBrush.Freeze();
             BorderPen = new Pen(new SolidColorBrush(preset.BorderColor), 2.6);
             BorderPen.LineJoin = PenLineJoin.Round;
@@ -2123,6 +2124,350 @@ namespace CaterpillarOverlay
         }
     }
 
+    // ==================== PICTURE ON A CATERPILLAR ====================
+
+    // A picture and where it sits on the body. Positions and sizes are in the units the body is drawn in,
+    // so the same placement works in the editor, in the preview and on the overlay.
+    public class BodyPicture
+    {
+        public const double MinSize = 0.1;
+        public const double MaxSize = 6.0;
+        private const int MaxPixels = 1200;         // longest side kept in memory
+
+        public readonly BitmapSource Image;
+        public Point Center;
+        public double Size = 1.0;                   // 1 = just big enough to cover the body when upright
+        public double Angle;                        // degrees, -180 to 180
+
+        private readonly double _coverW, _coverH;
+
+        private BodyPicture(BitmapSource image)
+        {
+            Image = image;
+            Rect body = MainWindow.BodyShape.Bounds;
+            double k = Math.Max(body.Width / image.PixelWidth, body.Height / image.PixelHeight);
+            _coverW = image.PixelWidth * k;
+            _coverH = image.PixelHeight * k;
+            Fill();
+        }
+
+        public double Width { get { return _coverW * Size; } }
+        public double Height { get { return _coverH * Size; } }
+
+        // Covers the whole body
+        public void Fill()
+        {
+            Rect body = MainWindow.BodyShape.Bounds;
+            Center = new Point(body.X + body.Width / 2, body.Y + body.Height / 2);
+            Size = 1.0;
+            Angle = 0;
+        }
+
+        // Shows the whole picture inside the body's bounds
+        public void Fit()
+        {
+            Fill();
+            Rect body = MainWindow.BodyShape.Bounds;
+            SetSize(Math.Min(body.Width / _coverW, body.Height / _coverH));
+        }
+
+        public void SetSize(double size) { Size = Math.Max(MinSize, Math.Min(MaxSize, size)); }
+
+        public void SetAngle(double degrees) { Angle = degrees - 360.0 * Math.Round(degrees / 360.0); }
+
+        // The centre stays on the body, so the picture can't get lost
+        public void MoveTo(double x, double y)
+        {
+            Rect body = MainWindow.BodyShape.Bounds;
+            Center = new Point(Math.Max(body.Left, Math.Min(body.Right, x)), Math.Max(body.Top, Math.Min(body.Bottom, y)));
+        }
+
+        public void Draw(DrawingContext dc)
+        {
+            dc.PushTransform(new TranslateTransform(Center.X, Center.Y));
+            dc.PushTransform(new RotateTransform(Angle));
+            dc.DrawImage(Image, new Rect(-Width / 2, -Height / 2, Width, Height));
+            dc.Pop();
+            dc.Pop();
+        }
+
+        // Flattens the body colour and the picture into one small brush, so the overlay draws a body with
+        // a picture just like a plain one.
+        public Brush MakeBodyBrush(Color bodyColor)
+        {
+            const double density = 4.0;
+            Rect area = MainWindow.BodyShape.Bounds;
+            area.Inflate(2, 2);
+            int w = (int)Math.Ceiling(area.Width * density);
+            int h = (int)Math.Ceiling(area.Height * density);
+            area.Width = w / density;
+            area.Height = h / density;
+
+            DrawingVisual visual = new DrawingVisual();
+            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                dc.PushTransform(new MatrixTransform(density, 0, 0, density, -area.X * density, -area.Y * density));
+                dc.DrawRectangle(new SolidColorBrush(bodyColor), null, area);
+                Draw(dc);
+                dc.Pop();
+            }
+            RenderTargetBitmap bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(visual);
+            bmp.Freeze();
+
+            ImageBrush brush = new ImageBrush(bmp);
+            brush.ViewportUnits = BrushMappingMode.Absolute;
+            brush.Viewport = area;
+            brush.Stretch = Stretch.Fill;
+            RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+            brush.Freeze();
+            return brush;
+        }
+
+        // Throws if the file can't be read as a picture
+        public static BodyPicture Load(string path)
+        {
+            using (System.IO.FileStream file = System.IO.File.OpenRead(path))
+            {
+                BitmapFrame frame = BitmapFrame.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                bool wide = frame.PixelWidth >= frame.PixelHeight;
+                bool shrink = Math.Max(frame.PixelWidth, frame.PixelHeight) > MaxPixels;
+                Matrix turn = ReadOrientation(frame);
+
+                file.Position = 0;
+                BitmapImage img = new BitmapImage();
+                img.BeginInit();
+                img.CacheOption = BitmapCacheOption.OnLoad;     // so the file isn't kept open
+                if (shrink && wide) img.DecodePixelWidth = MaxPixels;
+                else if (shrink) img.DecodePixelHeight = MaxPixels;
+                img.StreamSource = file;
+                img.EndInit();
+                img.Freeze();
+
+                BitmapSource result = img;
+                if (!turn.IsIdentity)
+                {
+                    result = new TransformedBitmap(img, new MatrixTransform(turn));
+                    result.Freeze();
+                }
+                return new BodyPicture(result);
+            }
+        }
+
+        // Phone photos are often stored sideways, with a note saying which way up they go
+        private static Matrix ReadOrientation(BitmapFrame frame)
+        {
+            int o = 1;
+            try
+            {
+                BitmapMetadata meta = frame.Metadata as BitmapMetadata;
+                object v = meta != null ? meta.GetQuery("System.Photo.Orientation") : null;
+                if (v != null) o = Convert.ToInt32(v, CultureInfo.InvariantCulture);
+            }
+            catch (Exception) { }                   // many formats have no such note
+
+            switch (o)
+            {
+                case 2: return new Matrix(-1, 0, 0, 1, 0, 0);
+                case 3: return new Matrix(-1, 0, 0, -1, 0, 0);
+                case 4: return new Matrix(1, 0, 0, -1, 0, 0);
+                case 5: return new Matrix(0, 1, 1, 0, 0, 0);
+                case 6: return new Matrix(0, 1, -1, 0, 0, 0);
+                case 7: return new Matrix(0, -1, -1, 0, 0, 0);
+                case 8: return new Matrix(0, -1, 1, 0, 0, 0);
+                default: return Matrix.Identity;
+            }
+        }
+    }
+
+    // The caterpillar drawn large with the picture on it. Drag the picture to move it, a corner to resize
+    // it, or the round handle to rotate it. What falls outside the outline shows faintly.
+    public class PictureEditor : FrameworkElement
+    {
+        private const double Zoom = 3.4;
+        private const double HandleGap = 24;        // from the picture's top edge to the rotate handle
+        private const double EdgeInset = 9;         // handles of a big picture stay this far inside the editor
+
+        private enum Grip { None, Move, Resize, Rotate }
+
+        public BodyPicture Picture;
+        public Color BodyColor;
+        public Color BorderColor;
+        public event EventHandler PictureChanged;
+
+        private static readonly Pen LinePen = MakeLinePen(Color.FromRgb(124, 84, 168));
+        private Grip _grip = Grip.None;
+        private Point _grabAt;
+        private Point _startCenter;
+        private double _startSize, _startAngle;
+
+        public PictureEditor()
+        {
+            Width = 340;
+            Height = 270;
+            ClipToBounds = true;
+            RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+        }
+
+        private static Pen MakeLinePen(Color c)
+        {
+            Pen p = new Pen(new SolidColorBrush(c), 1.3);
+            p.Freeze();
+            return p;
+        }
+
+        private Point Origin
+        {
+            get
+            {
+                Rect b = MainWindow.BodyShape.Bounds;
+                return new Point(Width / 2 - (b.X + b.Width / 2) * Zoom, Height / 2 - (b.Y + b.Height / 2) * Zoom);
+            }
+        }
+
+        private Point ToScreen(Point body)
+        {
+            Point o = Origin;
+            return new Point(o.X + body.X * Zoom, o.Y + body.Y * Zoom);
+        }
+
+        // A point given from the picture's centre, in editor pixels along the picture's own axes
+        private Point OnPicture(double x, double y)
+        {
+            Matrix m = Matrix.Identity;
+            m.Rotate(Picture.Angle);
+            return ToScreen(Picture.Center) + m.Transform(new Vector(x, y));
+        }
+
+        private Point KeepInside(Point p)
+        {
+            return new Point(Math.Max(EdgeInset, Math.Min(Width - EdgeInset, p.X)), Math.Max(EdgeInset, Math.Min(Height - EdgeInset, p.Y)));
+        }
+
+        private Point[] Corners()
+        {
+            double hw = Picture.Width * Zoom / 2, hh = Picture.Height * Zoom / 2;
+            return new Point[] { OnPicture(-hw, -hh), OnPicture(hw, -hh), OnPicture(hw, hh), OnPicture(-hw, hh) };
+        }
+
+        private Point RotateHandle() { return KeepInside(OnPicture(0, -Picture.Height * Zoom / 2 - HandleGap)); }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            dc.DrawRoundedRectangle(
+                new SolidColorBrush(Color.FromRgb(252, 246, 252)),
+                new Pen(new SolidColorBrush(Color.FromRgb(228, 206, 228)), 1.5),
+                new Rect(0, 0, Width, Height), 12, 12);
+
+            Point o = Origin;
+            dc.PushTransform(new MatrixTransform(Zoom, 0, 0, Zoom, o.X, o.Y));
+            if (Picture != null)
+            {
+                dc.PushOpacity(0.25);
+                Picture.Draw(dc);
+                dc.Pop();
+            }
+            MiniCaterpillarPreview.DrawCaterpillar(dc, BodyColor, BorderColor, Picture);
+            dc.Pop();
+            if (Picture == null) return;
+
+            Point[] c = Corners();
+            for (int i = 0; i < 4; i++) dc.DrawLine(LinePen, c[i], c[(i + 1) % 4]);
+            Point r = RotateHandle();
+            dc.DrawLine(LinePen, OnPicture(0, -Picture.Height * Zoom / 2), r);
+            for (int i = 0; i < 4; i++)
+            {
+                Point p = KeepInside(c[i]);
+                dc.DrawRectangle(Brushes.White, LinePen, new Rect(p.X - 5, p.Y - 5, 10, 10));
+            }
+            dc.DrawEllipse(LinePen.Brush, new Pen(Brushes.White, 1.5), r, 7, 7);
+        }
+
+        private Grip GripAt(Point p)
+        {
+            if (Picture == null) return Grip.None;
+            if ((p - RotateHandle()).Length <= 12) return Grip.Rotate;
+            Point[] c = Corners();
+            for (int i = 0; i < 4; i++)
+            {
+                if ((p - KeepInside(c[i])).Length <= 11) return Grip.Resize;
+            }
+            return Grip.Move;
+        }
+
+        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            base.OnMouseLeftButtonDown(e);
+            Point p = e.GetPosition(this);
+            Grip grip = GripAt(p);
+            if (grip == Grip.None || !CaptureMouse()) return;
+            _grip = grip;
+            _grabAt = p;
+            _startCenter = Picture.Center;
+            _startSize = Picture.Size;
+            _startAngle = Picture.Angle;
+            e.Handled = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Point p = e.GetPosition(this);
+            if (_grip == Grip.None)
+            {
+                Grip over = GripAt(p);
+                Cursor = over == Grip.Rotate ? Cursors.Hand : (over == Grip.Resize ? Cursors.SizeNWSE : (over == Grip.Move ? Cursors.SizeAll : null));
+                return;
+            }
+
+            Vector from = _grabAt - ToScreen(_startCenter);
+            Vector to = p - ToScreen(_startCenter);
+            if (_grip == Grip.Move)
+            {
+                Picture.MoveTo(_startCenter.X + (p.X - _grabAt.X) / Zoom, _startCenter.Y + (p.Y - _grabAt.Y) / Zoom);
+            }
+            else if (_grip == Grip.Resize)
+            {
+                Picture.SetSize(_startSize * to.Length / Math.Max(1.0, from.Length));
+            }
+            else if (to.Length > 1)
+            {
+                double angle = _startAngle + Vector.AngleBetween(from, to);
+                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) angle = 15.0 * Math.Round(angle / 15.0);
+                Picture.SetAngle(angle);
+            }
+            RaiseChanged();
+        }
+
+        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            base.OnMouseLeftButtonUp(e);
+            ReleaseMouseCapture();
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            _grip = Grip.None;
+        }
+
+        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (Picture == null || _grip != Grip.None) return;
+            Picture.SetSize(Picture.Size * Math.Pow(1.1, e.Delta / 120.0));
+            RaiseChanged();
+            e.Handled = true;
+        }
+
+        private void RaiseChanged()
+        {
+            InvalidateVisual();
+            if (PictureChanged != null) PictureChanged(this, EventArgs.Empty);
+        }
+    }
+
     // ==================== LIVE MINI CATERPILLAR PREVIEW ====================
 
     public class MiniCaterpillarPreview : FrameworkElement
@@ -2130,11 +2475,13 @@ namespace CaterpillarOverlay
         public Color BodyColor = Color.FromRgb(165, 228, 250);
         public Color BorderColor = MonsterPreset.ComputeDarkerBorder(Color.FromRgb(165, 228, 250));
         public TraitFlags PreviewTraits = TraitFlags.None;
+        public BodyPicture Picture;
 
         public MiniCaterpillarPreview()
         {
             Width = 140;
             Height = 98;
+            RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -2149,26 +2496,41 @@ namespace CaterpillarOverlay
             dc.PushTransform(new TranslateTransform(Width * 0.52, Height - 14));
             dc.PushTransform(new ScaleTransform(scale, scale));
 
-            SolidColorBrush bodyBrush = new SolidColorBrush(BodyColor);
-            Pen borderPen = new Pen(new SolidColorBrush(BorderColor), 2.6);
-            borderPen.LineJoin = PenLineJoin.Round;
-            borderPen.StartLineCap = PenLineCap.Round;
-            borderPen.EndLineCap = PenLineCap.Round;
+            DrawCaterpillar(dc, BodyColor, BorderColor, Picture);
 
-            StreamGeometry body = new StreamGeometry();
-            using (StreamGeometryContext ctx = body.Open())
+            if ((PreviewTraits & TraitFlags.Sparkly) != 0)
             {
-                ctx.BeginFigure(new Point(-32, -40), true, true);
-                ctx.LineTo(new Point(-27, -40), true, false);
-                ctx.BezierTo(new Point(-20, -39), new Point(-16, -26), new Point(-11, -25), true, false);
-                ctx.LineTo(new Point(31, -22), true, false);
-                ctx.QuadraticBezierTo(new Point(36.5, -21), new Point(38, -15.5), true, false);
-                ctx.QuadraticBezierTo(new Point(37.5, -10), new Point(30, -5.5), true, false);
-                ctx.LineTo(new Point(-21, -9), true, false);
-                ctx.BezierTo(new Point(-30, -11), new Point(-36, -18), new Point(-37.5, -25.5), true, false);
-                ctx.BezierTo(new Point(-37.5, -34), new Point(-36, -40), new Point(-32, -40), true, false);
+                Pen gold = new Pen(new SolidColorBrush(Color.FromRgb(235, 195, 70)), 1.0);
+                DrawPreviewStar(dc, 22, -38, 7.0, Brushes.White, gold);
+                DrawPreviewStar(dc, -4, -46, 5.2, new SolidColorBrush(Color.FromRgb(255, 245, 170)), gold);
+                DrawPreviewStar(dc, 38, -27, 4.8, Brushes.White, MakeBorderPen(BorderColor));
+                DrawPreviewStar(dc, -24, -54, 4.0, new SolidColorBrush(BodyColor), gold);
             }
-            dc.DrawGeometry(bodyBrush, borderPen, body);
+
+            dc.Pop();
+            dc.Pop();
+        }
+
+        private static Pen MakeBorderPen(Color color)
+        {
+            Pen pen = new Pen(new SolidColorBrush(color), 2.6);
+            pen.LineJoin = PenLineJoin.Round;
+            pen.StartLineCap = PenLineCap.Round;
+            pen.EndLineCap = PenLineCap.Round;
+            return pen;
+        }
+
+        // One happy caterpillar standing at the origin, in the same units as BodyShape
+        public static void DrawCaterpillar(DrawingContext dc, Color bodyColor, Color borderColor, BodyPicture picture)
+        {
+            dc.DrawGeometry(new SolidColorBrush(bodyColor), null, MainWindow.BodyShape);
+            if (picture != null)
+            {
+                dc.PushClip(MainWindow.BodyShape);
+                picture.Draw(dc);
+                dc.Pop();
+            }
+            dc.DrawGeometry(null, MakeBorderPen(borderColor), MainWindow.BodyShape);
 
             Pen legPen = new Pen(new SolidColorBrush(Color.FromRgb(86, 76, 86)), 2.2);
             legPen.StartLineCap = PenLineCap.Round;
@@ -2216,18 +2578,6 @@ namespace CaterpillarOverlay
                 ctx.QuadraticBezierTo(new Point(-28.8, -20.5), new Point(-24, -27.2), true, false);
             }
             dc.DrawGeometry(null, blk, smile);
-
-            if ((PreviewTraits & TraitFlags.Sparkly) != 0)
-            {
-                Pen gold = new Pen(new SolidColorBrush(Color.FromRgb(235, 195, 70)), 1.0);
-                DrawPreviewStar(dc, 22, -38, 7.0, Brushes.White, gold);
-                DrawPreviewStar(dc, -4, -46, 5.2, new SolidColorBrush(Color.FromRgb(255, 245, 170)), gold);
-                DrawPreviewStar(dc, 38, -27, 4.8, Brushes.White, borderPen);
-                DrawPreviewStar(dc, -24, -54, 4.0, bodyBrush, gold);
-            }
-
-            dc.Pop();
-            dc.Pop();
         }
 
         private static void DrawPreviewStar(DrawingContext dc, double cx, double cy, double r, Brush fill, Pen stroke)
@@ -2264,6 +2614,14 @@ namespace CaterpillarOverlay
         private readonly List<CheckBox> _traitChecks = new List<CheckBox>();
         private readonly int _customNumber;
 
+        private const double SettingsWidth = 415;
+        private Button _pictureBtn, _chooseBtn;
+        private StackPanel _picturePanel, _placing;
+        private PictureEditor _editor;
+        private Slider _sizeSlider, _angleSlider;
+        private TextBlock _sizeLabel, _angleLabel;
+        private bool _syncingPicture;
+
         private class TraitOption
         {
             public TraitFlags Flag;
@@ -2295,7 +2653,7 @@ namespace CaterpillarOverlay
         {
             _customNumber = customNumber;
             Title = "Configure Your Own Caterpillar";
-            Width = 415;
+            Width = SettingsWidth;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -2424,6 +2782,14 @@ namespace CaterpillarOverlay
             autoNote.HorizontalAlignment = HorizontalAlignment.Center;
             prevCol.Children.Add(autoNote);
 
+            _pictureBtn = MakePictureButton("", "Put a picture from your computer on the body", delegate(object s, RoutedEventArgs e)
+            {
+                ShowPicturePanel(_picturePanel.Visibility != Visibility.Visible);
+            });
+            _pictureBtn.Width = 140;
+            _pictureBtn.Margin = new Thickness(0, 10, 0, 0);
+            prevCol.Children.Add(_pictureBtn);
+
             Grid.SetColumn(prevCol, 1);
             colorSection.Children.Add(prevCol);
             root.Children.Add(colorSection);
@@ -2481,8 +2847,194 @@ namespace CaterpillarOverlay
             btnRow.Children.Add(spawnBtn);
 
             root.Children.Add(btnRow);
-            Content = root;
 
+            root.Width = SettingsWidth - 48;
+            _picturePanel = BuildPicturePanel();
+            StackPanel columns = new StackPanel();
+            columns.Orientation = Orientation.Horizontal;
+            columns.Children.Add(root);
+            columns.Children.Add(_picturePanel);
+            Content = columns;
+
+            RefreshPreview();
+        }
+
+        // The picture column, to the right of the other settings. The Picture button opens and closes it.
+        private StackPanel BuildPicturePanel()
+        {
+            StackPanel col = new StackPanel();
+            col.Width = 340;
+            col.Margin = new Thickness(0, 16, 16, 16);
+            col.Visibility = Visibility.Collapsed;
+            _pictureBtn.Content = "Picture \u25BA";
+
+            TextBlock hdr = new TextBlock();
+            hdr.Text = "Picture";
+            hdr.FontSize = 15.5;
+            hdr.FontWeight = FontWeights.Bold;
+            hdr.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3d2b3d"));
+            hdr.Margin = new Thickness(0, 0, 0, 10);
+            col.Children.Add(hdr);
+
+            _chooseBtn = MakePictureButton("Choose a picture...", null, OnChoosePicture);
+            _chooseBtn.Margin = new Thickness(0, 0, 0, 8);
+            col.Children.Add(_chooseBtn);
+
+            _editor = new PictureEditor();
+            _editor.PictureChanged += delegate(object s, EventArgs e) { OnPicturePlaced(); };
+            col.Children.Add(_editor);
+
+            // these only work once there is a picture
+            _placing = new StackPanel();
+            _placing.IsEnabled = false;
+            _placing.Opacity = 0.45;
+            col.Children.Add(_placing);
+
+            _sizeSlider = AddPictureSlider(_placing, "Size", Math.Log(BodyPicture.MinSize), Math.Log(BodyPicture.MaxSize), out _sizeLabel);
+            _sizeSlider.SmallChange = 0.02;
+            _sizeSlider.LargeChange = 0.2;
+            _sizeSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
+            {
+                if (_syncingPicture || _editor.Picture == null) return;
+                _editor.Picture.SetSize(Math.Exp(_sizeSlider.Value));
+                OnPicturePlaced();
+            };
+
+            _angleSlider = AddPictureSlider(_placing, "Rotate", -180, 180, out _angleLabel);
+            _angleSlider.SmallChange = 1;
+            _angleSlider.LargeChange = 15;
+            _angleSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
+            {
+                if (_syncingPicture || _editor.Picture == null) return;
+                _editor.Picture.SetAngle(_angleSlider.Value);
+                OnPicturePlaced();
+            };
+
+            UniformGrid buttons = new UniformGrid();
+            buttons.Columns = 3;
+            buttons.Margin = new Thickness(-3, 10, -3, 0);
+            buttons.Children.Add(MakePictureButton("Fill body", "Cover the whole body", delegate(object s, RoutedEventArgs e)
+            {
+                _editor.Picture.Fill();
+                OnPicturePlaced();
+            }));
+            buttons.Children.Add(MakePictureButton("Show all", "Fit the whole picture on the body", delegate(object s, RoutedEventArgs e)
+            {
+                _editor.Picture.Fit();
+                OnPicturePlaced();
+            }));
+            buttons.Children.Add(MakePictureButton("Remove", "Go back to a plain colour", delegate(object s, RoutedEventArgs e) { SetPicture(null); }));
+            _placing.Children.Add(buttons);
+
+            TextBlock note = new TextBlock();
+            note.Text = "Drag the picture to move it, a corner to resize it, or the round handle to rotate it (hold Shift for 15\u00B0 steps). The colour you chose shows wherever the picture doesn't reach.";
+            note.TextWrapping = TextWrapping.Wrap;
+            note.FontSize = 11;
+            note.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#8a6e89"));
+            note.Margin = new Thickness(0, 10, 0, 0);
+            col.Children.Add(note);
+            return col;
+        }
+
+        private static Slider AddPictureSlider(StackPanel col, string label, double min, double max, out TextBlock value)
+        {
+            Brush ink = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#5c425b"));
+            DockPanel row = new DockPanel();
+            row.Margin = new Thickness(0, 8, 0, 0);
+
+            TextBlock name = new TextBlock();
+            name.Text = label;
+            name.Width = 44;
+            name.FontSize = 11;
+            name.Foreground = ink;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(name);
+
+            value = new TextBlock();
+            value.Width = 40;
+            value.FontSize = 11;
+            value.Foreground = ink;
+            value.TextAlignment = TextAlignment.Right;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(value, Dock.Right);
+            row.Children.Add(value);
+
+            Slider slider = new Slider();
+            slider.Minimum = min;
+            slider.Maximum = max;
+            slider.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(slider);
+            col.Children.Add(row);
+            return slider;
+        }
+
+        private static Button MakePictureButton(string text, string tip, RoutedEventHandler onClick)
+        {
+            Button b = new Button();
+            b.Content = text;
+            b.ToolTip = tip;
+            b.FontSize = 11;
+            b.Padding = new Thickness(6, 3, 6, 3);
+            b.Margin = new Thickness(3, 0, 3, 0);
+            b.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#efe4ff"));
+            b.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#c4aae8"));
+            b.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3d2b3d"));
+            b.Click += onClick;
+            return b;
+        }
+
+        private void OnChoosePicture(object sender, RoutedEventArgs e)
+        {
+            Microsoft.Win32.OpenFileDialog open = new Microsoft.Win32.OpenFileDialog();
+            open.Title = "Choose a picture for your caterpillar";
+            open.Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|All files|*.*";
+            if (open.ShowDialog(this) != true) return;
+
+            BodyPicture picture;
+            try
+            {
+                picture = BodyPicture.Load(open.FileName);
+            }
+            catch (Exception)
+            {
+                MessageBox.Show(this, "That file couldn't be opened as a picture. Try a PNG or JPEG.", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            SetPicture(picture);
+        }
+
+        private void SetPicture(BodyPicture picture)
+        {
+            _editor.Picture = picture;
+            _placing.IsEnabled = picture != null;
+            _placing.Opacity = picture != null ? 1.0 : 0.45;
+            _chooseBtn.Content = picture != null ? "Choose another picture..." : "Choose a picture...";
+            if (picture != null) OnPicturePlaced();
+            else RefreshPreview();
+        }
+
+        // Closing the column keeps the picture
+        private void ShowPicturePanel(bool show)
+        {
+            _picturePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            _pictureBtn.Content = show ? "Picture \u25C4" : "Picture \u25BA";
+            // grow and shrink around the middle, so the window stays centred
+            double extra = _picturePanel.Width + _picturePanel.Margin.Right;
+            Width = SettingsWidth + (show ? extra : 0);
+            Left += show ? -extra / 2 : extra / 2;
+        }
+
+        // Shows the picture's size and angle on the sliders, then redraws
+        private void OnPicturePlaced()
+        {
+            BodyPicture p = _editor.Picture;
+            if (p == null) return;
+            _syncingPicture = true;
+            _sizeSlider.Value = Math.Log(p.Size);
+            _angleSlider.Value = p.Angle;
+            _syncingPicture = false;
+            _sizeLabel.Text = Math.Round(p.Size * 100) + "%";
+            _angleLabel.Text = Math.Round(p.Angle) + "\u00B0";
             RefreshPreview();
         }
 
@@ -2545,7 +3097,11 @@ namespace CaterpillarOverlay
             _preview.BodyColor = body;
             _preview.BorderColor = border;
             _preview.PreviewTraits = CollectSelectedTraits(out dummy);
+            _preview.Picture = _editor.Picture;
             _preview.InvalidateVisual();
+            _editor.BodyColor = body;
+            _editor.BorderColor = border;
+            _editor.InvalidateVisual();
             _hexLabel.Text = string.Format("#{0:X2}{1:X2}{2:X2}", body.R, body.G, body.B);
         }
 
@@ -2560,6 +3116,7 @@ namespace CaterpillarOverlay
             TraitFlags flags = CollectSelectedTraits(out desc);
 
             ResultPreset = new MonsterPreset("custom_" + _customNumber, flags, name, desc, body, border, false, true);
+            if (_editor.Picture != null) ResultPreset.PictureBrush = _editor.Picture.MakeBodyBrush(body);
             DialogResult = true;
             Close();
         }
@@ -6361,7 +6918,7 @@ namespace CaterpillarOverlay
             return b;
         }
 
-        private static readonly StreamGeometry BodyShape = Shape(delegate(StreamGeometryContext ctx)
+        internal static readonly StreamGeometry BodyShape = Shape(delegate(StreamGeometryContext ctx)
         {
             ctx.BeginFigure(new Point(-32, -40), true, true);
             ctx.LineTo(new Point(-27, -40), true, false);

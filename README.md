@@ -62,6 +62,15 @@ Three caterpillars (Pink, Yellow and Green) appear at startup, along with a cate
 
 In the designer you can set a name, choose a colour, and combine any of the characteristics below, with a live preview. Choose the colour with the wheel and brightness slider, or with **Pick from screen**, which takes it from anything you can see. Click to use a colour, or press Esc or right-click to cancel.
 
+To put a picture on the body, click **Picture** to open the picture editor, then **Choose a picture**. PNG, JPEG, BMP, GIF and TIFF files work. In the caterpillar outline:
+
+- Drag the picture to move it.
+- Drag a corner, use the **Size** slider or turn the mouse wheel to resize it.
+- Drag the round handle or use the **Rotate** slider to rotate it. Hold Shift while dragging for 15° steps.
+- **Fill body** covers the whole body, **Show all** fits the whole picture on it, and **Remove** goes back to a plain colour.
+
+The colour you chose shows wherever the picture doesn't reach, and through any transparent parts. The picture turns around with the caterpillar, so writing on it reads backwards when it walks to the right.
+
 | Characteristic | Effect |
 | --- | --- |
 | Fearless | Never worried near ledges, takes bolder jumps |
@@ -89,7 +98,7 @@ Each custom caterpillar gets a button in the menu. Click the button to remove it
 
 ## How the code works
 
-Everything is in one C# file, `CaterpillarOverlay.cs`, using WPF for the overlay and Windows Forms for the tray icon and screen colour picker. All the artwork is drawn in code, so there are no image files.
+Everything is in one C# file, `CaterpillarOverlay.cs`, using WPF for the overlay and Windows Forms for the tray icon and screen colour picker. All the built-in artwork is drawn in code, so there are no image files.
 
 | Part | What it does |
 | --- | --- |
@@ -97,7 +106,7 @@ Everything is in one C# file, `CaterpillarOverlay.cs`, using WPF for the overlay
 | `Platform`, `FoodItem`, `Particle` | Surfaces to walk on, apples and sandwiches, and tears, crumbs, Zzz and sparkles |
 | `NativeMethods` | Windows API calls |
 | `PlatformScanner` | Finds the surfaces on your screen |
-| `ColorWheelControl`, `ScreenColorPicker`, `MiniCaterpillarPreview`, `CustomCaterpillarDialog` | The caterpillar designer |
+| `ColorWheelControl`, `ScreenColorPicker`, `BodyPicture`, `PictureEditor`, `MiniCaterpillarPreview`, `CustomCaterpillarDialog` | The caterpillar designer |
 | `MainWindow` | The overlay, menu, tray icon, mouse handling, simulation and drawing |
 | `Program` | Entry point |
 
@@ -105,7 +114,7 @@ Everything is in one C# file, `CaterpillarOverlay.cs`, using WPF for the overlay
 
 On each rendered frame, `MainWindow` takes the latest surfaces, updates the food, caterpillars and particles, and redraws. Each caterpillar is always in one of seven states: `walk`, `idle`, `jump`, `eat`, `sleep`, `cry` or `drag`. Its traits adjust how it behaves in them.
 
-The app reads window positions and control outlines only to find surfaces, and samples screen pixels only while you are using **Pick from screen**. It has no networking code and writes no files.
+The app reads window positions and control outlines only to find surfaces, and samples screen pixels only while you are using **Pick from screen**. It opens a picture file only when you choose one. It has no networking code and writes no files.
 
 ## License
 
