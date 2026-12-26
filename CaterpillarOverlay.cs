@@ -3937,7 +3937,7 @@ namespace CaterpillarOverlay
 
             FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
             bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            bd.SetValue(Border.PaddingProperty, new Thickness(6, 3, 5, 3));
+            bd.SetValue(Border.PaddingProperty, new Thickness(4, 3, 4, 3));
             bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
             ControlTemplate tpl = new ControlTemplate(typeof(Button));
             tpl.VisualTree = bd;
@@ -3972,12 +3972,9 @@ namespace CaterpillarOverlay
             pencil.ToolTip = "Edit " + preset.Name;
             TextBlock label = new TextBlock();
             label.Text = preset.Name;
-            label.Margin = new Thickness(28, 0, 0, 0);   // as wide as the pencil and the x, so the name is in the middle
             label.VerticalAlignment = VerticalAlignment.Center;
             TextBlock cross = new TextBlock();
             cross.Text = "x";
-            cross.Width = 7;
-            cross.TextAlignment = TextAlignment.Center;
             cross.VerticalAlignment = VerticalAlignment.Center;
             StackPanel content = new StackPanel();
             content.Orientation = Orientation.Horizontal;
