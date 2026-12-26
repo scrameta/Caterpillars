@@ -3937,7 +3937,7 @@ namespace CaterpillarOverlay
 
             FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
             bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            bd.SetValue(Border.PaddingProperty, new Thickness(7, 3, 5, 3));
+            bd.SetValue(Border.PaddingProperty, new Thickness(6, 3, 5, 3));
             bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
             ControlTemplate tpl = new ControlTemplate(typeof(Button));
             tpl.VisualTree = bd;
@@ -3956,7 +3956,7 @@ namespace CaterpillarOverlay
             pill.FontFamily = new FontFamily("Segoe UI");
             pill.FontSize = 10.5;
             pill.FontWeight = FontWeights.SemiBold;
-            pill.Padding = new Thickness(0, 0, 7, 0);
+            pill.Padding = new Thickness(7, 0, 7, 0);
             pill.Margin = new Thickness(2, 2, 2, 2);
             pill.Cursor = Cursors.Hand;
             pill.Focusable = false;
@@ -3971,12 +3971,16 @@ namespace CaterpillarOverlay
             Button pencil = MakePencilButton(pill.Foreground);
             pencil.ToolTip = "Edit " + preset.Name;
             TextBlock label = new TextBlock();
-            label.Text = preset.Name + " x";
+            label.Text = preset.Name;
             label.VerticalAlignment = VerticalAlignment.Center;
+            TextBlock cross = new TextBlock();
+            cross.Text = "x";
+            cross.VerticalAlignment = VerticalAlignment.Center;
             StackPanel content = new StackPanel();
             content.Orientation = Orientation.Horizontal;
-            content.Children.Add(pencil);
             content.Children.Add(label);
+            content.Children.Add(pencil);
+            content.Children.Add(cross);
             pill.Content = content;
 
             ControlTemplate tpl = new ControlTemplate(typeof(Button));
