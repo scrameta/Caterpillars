@@ -82,11 +82,11 @@ In the designer you can set a name, choose a colour, and combine any of the char
 | Sparkly | Shimmers with star sparkles |
 | Glow | Shines light all around. Strong colours turn neon, light ones stay light |
 
-Each custom caterpillar gets a button in the menu. Click the button to remove it.
+Each custom caterpillar gets a button in the menu. Click the button to remove it, or the pencil on it to change its name, colour and characteristics. The caterpillar changes where it is.
 
-To keep one you like, tick the little box next to its button. That saves its name, colour and characteristics in your library; untick it to take it out again. Next time, press **Choose from library** in the designer and click a saved caterpillar to fill everything in, then change what you like or spawn it as it is. The **x** on a saved caterpillar removes it from the library.
+To keep one you like, tick **Save to my library** in the designer, either when you make it or later with the pencil. Changes you make with the pencil to a saved caterpillar are saved too, and unticking the box takes it out of the library. Next time, press **Choose from library** in the designer and click a saved caterpillar to fill everything in, then change what you like or spawn it as it is. The **x** on a saved caterpillar removes it from the library.
 
-Caterpillars you don't tick, and other settings, are gone when you exit. The library is kept in `%APPDATA%\Caterpillars\library.txt`, so it survives rebuilding or moving the app.
+Caterpillars you don't save, and other settings, are gone when you exit. The library is kept in `%APPDATA%\Caterpillars\library.txt`, so it survives rebuilding or moving the app.
 
 ### Food
 

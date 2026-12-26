@@ -238,15 +238,7 @@ namespace CaterpillarOverlay
 
         public Monster(MonsterPreset preset, int seedIndex, Platform startPlat, double startX, double screenH, Random rng)
         {
-            Preset = preset;
-            BodyBrush = new SolidColorBrush(preset.BodyColor);
-            BodyBrush.Freeze();
-            BorderPen = new Pen(new SolidColorBrush(preset.BorderColor), 2.6);
-            BorderPen.LineJoin = PenLineJoin.Round;
-            BorderPen.StartLineCap = PenLineCap.Round;
-            BorderPen.EndLineCap = PenLineCap.Round;
-            BorderPen.Freeze();
-            if (Has(TraitFlags.Glow)) Glow = new GlowArt(preset.BodyColor, MainWindow.BodyShape);
+            SetPreset(preset);
 
             Legs = new LegState[11];
             for (int i = 0; i < 11; i++)
@@ -272,6 +264,20 @@ namespace CaterpillarOverlay
             Speed = 1.15 + 0.4 * rng.NextDouble();
             SleepCd = 180 + rng.Next(260);
             if (startPlat != null) RecentIds.Add(startPlat.Id);
+        }
+
+        // Also used to change a caterpillar while it is out and about
+        public void SetPreset(MonsterPreset preset)
+        {
+            Preset = preset;
+            BodyBrush = new SolidColorBrush(preset.BodyColor);
+            BodyBrush.Freeze();
+            BorderPen = new Pen(new SolidColorBrush(preset.BorderColor), 2.6);
+            BorderPen.LineJoin = PenLineJoin.Round;
+            BorderPen.StartLineCap = PenLineCap.Round;
+            BorderPen.EndLineCap = PenLineCap.Round;
+            BorderPen.Freeze();
+            Glow = Has(TraitFlags.Glow) ? new GlowArt(preset.BodyColor, MainWindow.BodyShape) : null;
         }
     }
 
@@ -2499,6 +2505,11 @@ namespace CaterpillarOverlay
             PickedColor = pickedColor;
         }
 
+        public static SavedCaterpillar From(MonsterPreset p)
+        {
+            return new SavedCaterpillar(p.Name, p.Traits, p.PickedColor);
+        }
+
         public bool SameAs(SavedCaterpillar o)
         {
             return Name == o.Name && Traits == o.Traits && PickedColor == o.PickedColor;
@@ -2546,6 +2557,26 @@ namespace CaterpillarOverlay
             List<SavedCaterpillar> list = Load();
             if (Contains(list, c)) return;
             list.Add(c);
+            Save(list);
+        }
+
+        // Puts an edited caterpillar in the place of the old one, or adds it if the old one isn't there
+        public static void Replace(SavedCaterpillar old, SavedCaterpillar c)
+        {
+            if (old.SameAs(c))
+            {
+                Add(c);
+                return;
+            }
+            List<SavedCaterpillar> list = Load();
+            int at = list.FindIndex(delegate(SavedCaterpillar o) { return o.SameAs(old); });
+            if (Contains(list, c))
+            {
+                if (at < 0) return;
+                list.RemoveAt(at);
+            }
+            else if (at >= 0) list[at] = c;
+            else list.Add(c);
             Save(list);
         }
 
@@ -2635,7 +2666,7 @@ namespace CaterpillarOverlay
             }
             _note.Text = list.Count > 0
                 ? "Click a caterpillar to use it."
-                : "Your library is empty. To save a caterpillar you made, tick the box next to its name in the menu.";
+                : "Your library is empty. To save a caterpillar, tick \"Save to my library\" when you make or edit it.";
             foreach (SavedCaterpillar c in list) _cards.Children.Add(MakeCard(c));
         }
 
@@ -2720,7 +2751,11 @@ namespace CaterpillarOverlay
         private TextBlock _hexLabel;
         private TextBox _nameBox;
         private readonly List<CheckBox> _traitChecks = new List<CheckBox>();
-        private readonly int _customNumber;
+        private CheckBox _saveCheck;
+        private bool _wasSaved;
+        private readonly string _key;
+        private readonly string _defaultName;
+        private readonly MonsterPreset _editing;   // null when making a new one
 
         private class TraitOption
         {
@@ -2751,9 +2786,21 @@ namespace CaterpillarOverlay
         };
 
         public CustomCaterpillarDialog(int customNumber)
+            : this("custom_" + customNumber, "Buddy " + customNumber, null)
         {
-            _customNumber = customNumber;
-            Title = "Configure Your Own Caterpillar";
+        }
+
+        public CustomCaterpillarDialog(MonsterPreset editing)
+            : this(editing.Key, editing.Name, editing)
+        {
+        }
+
+        private CustomCaterpillarDialog(string key, string defaultName, MonsterPreset editing)
+        {
+            _key = key;
+            _defaultName = defaultName;
+            _editing = editing;
+            Title = editing == null ? "Configure Your Own Caterpillar" : "Edit Your Caterpillar";
             Width = 415;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
@@ -2766,7 +2813,7 @@ namespace CaterpillarOverlay
             root.Margin = new Thickness(16);
 
             TextBlock hdr = new TextBlock();
-            hdr.Text = "Configure Your Own Caterpillar";
+            hdr.Text = Title;
             hdr.FontSize = 15.5;
             hdr.FontWeight = FontWeights.Bold;
             hdr.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3d2b3d"));
@@ -2785,7 +2832,7 @@ namespace CaterpillarOverlay
 
             DockPanel hdrRow = new DockPanel();
             hdrRow.Margin = new Thickness(0, 0, 0, 10);
-            hdrRow.Children.Add(libraryBtn);
+            if (editing == null) hdrRow.Children.Add(libraryBtn);
             hdrRow.Children.Add(hdr);
             root.Children.Add(hdrRow);
 
@@ -2804,7 +2851,7 @@ namespace CaterpillarOverlay
             nameRow.Children.Add(nameLbl);
 
             _nameBox = new TextBox();
-            _nameBox.Text = "Buddy " + customNumber;
+            _nameBox.Text = defaultName;
             _nameBox.MaxLength = 24;
             _nameBox.FontSize = 13;
             _nameBox.Padding = new Thickness(6, 3, 6, 3);
@@ -2932,7 +2979,6 @@ namespace CaterpillarOverlay
             StackPanel btnRow = new StackPanel();
             btnRow.Orientation = Orientation.Horizontal;
             btnRow.HorizontalAlignment = HorizontalAlignment.Right;
-            btnRow.Margin = new Thickness(0, 14, 0, 0);
 
             Button cancelBtn = new Button();
             cancelBtn.Content = "Cancel";
@@ -2946,7 +2992,7 @@ namespace CaterpillarOverlay
             btnRow.Children.Add(cancelBtn);
 
             Button spawnBtn = new Button();
-            spawnBtn.Content = "Spawn Caterpillar";
+            spawnBtn.Content = editing == null ? "Spawn Caterpillar" : "Save changes";
             spawnBtn.FontWeight = FontWeights.Bold;
             spawnBtn.Padding = new Thickness(14, 6, 14, 6);
             spawnBtn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#fdd3fb"));
@@ -2955,24 +3001,61 @@ namespace CaterpillarOverlay
             spawnBtn.Click += OnSpawnClick;
             btnRow.Children.Add(spawnBtn);
 
-            root.Children.Add(btnRow);
+            _saveCheck = new CheckBox();
+            _saveCheck.Content = "Save to my library";
+            _saveCheck.ToolTip = "Keeps this caterpillar so you can use it again another time";
+            _saveCheck.VerticalAlignment = VerticalAlignment.Center;
+            _saveCheck.VerticalContentAlignment = VerticalAlignment.Center;
+            _saveCheck.Margin = new Thickness(2, 0, 0, 0);
+            _saveCheck.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3d2b3d"));
+
+            DockPanel bottomRow = new DockPanel();
+            bottomRow.Margin = new Thickness(0, 14, 0, 0);
+            DockPanel.SetDock(btnRow, Dock.Right);
+            bottomRow.Children.Add(btnRow);
+            bottomRow.Children.Add(_saveCheck);
+            root.Children.Add(bottomRow);
             Content = root;
 
+            if (editing != null)
+            {
+                Fill(SavedCaterpillar.From(editing));
+                ShowWhetherSaved();
+            }
             RefreshPreview();
+        }
+
+        private void ShowWhetherSaved()
+        {
+            try
+            {
+                _wasSaved = CaterpillarLibrary.Contains(CaterpillarLibrary.Load(), SavedCaterpillar.From(_editing));
+                _saveCheck.IsChecked = _wasSaved;
+                _saveCheck.ToolTip = "While this is ticked, your changes are saved in the library too. Untick it to take this caterpillar out";
+            }
+            catch (Exception ex)
+            {
+                _saveCheck.IsEnabled = false;   // the library is then left alone
+                _saveCheck.ToolTip = "Your library could not be opened. " + ex.Message;
+                ToolTipService.SetShowOnDisabled(_saveCheck, true);
+            }
+        }
+
+        private void Fill(SavedCaterpillar c)
+        {
+            _nameBox.Text = c.Name;
+            ShowPickedColor(c.PickedColor);
+            foreach (CheckBox cb in _traitChecks)
+            {
+                cb.IsChecked = (c.Traits & ((TraitOption)cb.Tag).Flag) != 0;
+            }
         }
 
         private void OnChooseFromLibrary(object sender, RoutedEventArgs e)
         {
             LibraryDialog dlg = new LibraryDialog();
             dlg.Owner = this;
-            if (dlg.ShowDialog() != true) return;
-
-            _nameBox.Text = dlg.Chosen.Name;
-            ShowPickedColor(dlg.Chosen.PickedColor);
-            foreach (CheckBox cb in _traitChecks)
-            {
-                cb.IsChecked = (dlg.Chosen.Traits & ((TraitOption)cb.Tag).Flag) != 0;
-            }
+            if (dlg.ShowDialog() == true) Fill(dlg.Chosen);
         }
 
         // Live screen picker: the colour under the pointer shows on the wheel and the preview as you move
@@ -3043,16 +3126,39 @@ namespace CaterpillarOverlay
         private void OnSpawnClick(object sender, RoutedEventArgs e)
         {
             string name = (_nameBox.Text ?? "").Trim();
-            if (name.Length == 0) name = "Buddy " + _customNumber;
+            if (name.Length == 0) name = _defaultName;
 
             TraitFlags flags = CollectSelectedTraits();
             Color body = GlowArt.BodyColorFor(_wheel.SelectedColor, flags);
             Color border = MonsterPreset.ComputeDarkerBorder(body);
 
-            ResultPreset = new MonsterPreset("custom_" + _customNumber, flags, name, Describe(flags), body, border, false, true);
+            ResultPreset = new MonsterPreset(_key, flags, name, Describe(flags), body, border, false, true);
             ResultPreset.PickedColor = _wheel.SelectedColor;
+            try
+            {
+                UpdateLibrary(SavedCaterpillar.From(ResultPreset));
+            }
+            catch (Exception ex)
+            {
+                ResultPreset = null;
+                MessageBox.Show(this, "Your library could not be changed. " + ex.Message
+                    + "\n\nTry again, or change the \"Save to my library\" tick to carry on without it.", Title);
+                return;
+            }
             DialogResult = true;
             Close();
+        }
+
+        private void UpdateLibrary(SavedCaterpillar result)
+        {
+            if (!_saveCheck.IsEnabled) return;
+            bool save = _saveCheck.IsChecked == true;
+            if (_editing == null)
+            {
+                if (save) CaterpillarLibrary.Add(result);
+            }
+            else if (save) CaterpillarLibrary.Replace(SavedCaterpillar.From(_editing), result);
+            else if (_wasSaved) CaterpillarLibrary.Remove(SavedCaterpillar.From(_editing));
         }
     }
 
@@ -3095,7 +3201,6 @@ namespace CaterpillarOverlay
         private Border _hudPanel;
         private StackPanel _hudExtras;
         private WrapPanel _customRow;
-        private readonly List<CheckBox> _libraryTicks = new List<CheckBox>();   // one per custom caterpillar, Tag is its SavedCaterpillar
         private Button _toggleBtn;
         private TextBlock _traitLabel;
 
@@ -3784,7 +3889,8 @@ namespace CaterpillarOverlay
                     _customCounter++;
                     MonsterPreset p = dlg.ResultPreset;
                     SpawnMonster(p, _presets.Length + _customCounter);
-                    AddCustomPill(p);
+                    _customRow.Children.Add(MakeCustomPill(p));
+                    _customRow.Visibility = Visibility.Visible;
                     UpdateTraitSummary();
                 }
             }
@@ -3792,78 +3898,65 @@ namespace CaterpillarOverlay
             {
                 _dialogOpen = false;
                 EnsureTopmost();
-                RefreshLibraryTicks();   // one may have been removed from the library
             }
         }
 
-        // The little box next to a custom caterpillar: ticked while it is in the library
-        private CheckBox MakeLibraryTick(MonsterPreset preset)
+        private void EditCustomCaterpillar(MonsterPreset preset, Button pill)
         {
-            SavedCaterpillar design = new SavedCaterpillar(preset.Name, preset.Traits, preset.PickedColor);
-            CheckBox tick = new CheckBox();
-            tick.Tag = design;
-            tick.Focusable = false;
-            tick.Cursor = Cursors.Hand;
-            tick.VerticalAlignment = VerticalAlignment.Center;
-            tick.Margin = new Thickness(4, 0, 1, 0);
-            tick.ToolTip = "Tick to save " + preset.Name + " in your library, untick to take it out";
-            tick.MouseEnter += delegate(object s, MouseEventArgs e)
-            {
-                _traitLabel.Text = tick.IsChecked == true
-                    ? preset.Name + " is in your library (untick to take it out)"
-                    : "Tick to save " + preset.Name + " in your library";
-            };
-            tick.MouseLeave += delegate(object s, MouseEventArgs e)
-            {
-                UpdateTraitSummary();
-            };
-            tick.Click += delegate(object s, RoutedEventArgs e)
-            {
-                bool save = tick.IsChecked == true;
-                string result;
-                try
-                {
-                    if (save) CaterpillarLibrary.Add(design);
-                    else CaterpillarLibrary.Remove(design);
-                    result = preset.Name + (save ? " is saved in your library" : " is no longer in your library");
-                }
-                catch (Exception ex)
-                {
-                    tick.IsChecked = !save;
-                    result = "Your library could not be changed. " + ex.Message;
-                }
-                RefreshLibraryTicks();
-                _traitLabel.Text = result;
-            };
-            return tick;
-        }
-
-        private void RefreshLibraryTicks()
-        {
-            if (_libraryTicks.Count == 0) return;
-            List<SavedCaterpillar> saved;
+            _dialogOpen = true;
             try
             {
-                saved = CaterpillarLibrary.Load();
+                CustomCaterpillarDialog dlg = new CustomCaterpillarDialog(preset);
+                dlg.Owner = this;
+                if (dlg.ShowDialog() != true) return;
+
+                Monster m;
+                if (_activeByKey.TryGetValue(preset.Key, out m)) m.SetPreset(dlg.ResultPreset);
+                int at = _customRow.Children.IndexOf(pill);
+                _customRow.Children.RemoveAt(at);
+                _customRow.Children.Insert(at, MakeCustomPill(dlg.ResultPreset));
+                UpdateTraitSummary();
             }
-            catch (Exception)
+            finally
             {
-                return;   // can't tell, so leave the ticks as they are
-            }
-            foreach (CheckBox tick in _libraryTicks)
-            {
-                tick.IsChecked = CaterpillarLibrary.Contains(saved, (SavedCaterpillar)tick.Tag);
+                _dialogOpen = false;
+                EnsureTopmost();
             }
         }
 
-        private void AddCustomPill(MonsterPreset preset)
+        // The pencil on a custom caterpillar's button. Its see-through background makes all of it clickable.
+        private Button MakePencilButton(Brush ink)
+        {
+            System.Windows.Shapes.Path pencil = new System.Windows.Shapes.Path();
+            pencil.Data = Geometry.Parse("M 0.5,9.5 L 1.3,6.7 L 7,1 L 9,3 L 3.3,8.7 Z M 5.6,2.4 L 7.6,4.4");
+            pencil.Stroke = ink;
+            pencil.StrokeThickness = 1.2;
+            pencil.StrokeLineJoin = PenLineJoin.Round;
+            pencil.Width = 10;
+            pencil.Height = 10;
+
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            bd.SetValue(Border.PaddingProperty, new Thickness(7, 3, 5, 3));
+            bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            tpl.VisualTree = bd;
+
+            Button btn = new Button();
+            btn.Content = pencil;
+            btn.Template = tpl;
+            btn.Focusable = false;
+            btn.Cursor = Cursors.Hand;
+            return btn;
+        }
+
+        private Button MakeCustomPill(MonsterPreset preset)
         {
             Button pill = new Button();
-            pill.Content = preset.Name + " x";
             pill.FontFamily = new FontFamily("Segoe UI");
             pill.FontSize = 10.5;
             pill.FontWeight = FontWeights.SemiBold;
-            pill.Padding = new Thickness(7, 2, 7, 2);
+            pill.Padding = new Thickness(0, 0, 7, 0);
             pill.Margin = new Thickness(2, 2, 2, 2);
             pill.Cursor = Cursors.Hand;
             pill.Focusable = false;
@@ -3874,6 +3967,17 @@ namespace CaterpillarOverlay
             pill.Background = new SolidColorBrush(preset.BodyColor);
             pill.BorderBrush = new SolidColorBrush(preset.BorderColor);
             pill.BorderThickness = new Thickness(1.8);
+
+            Button pencil = MakePencilButton(pill.Foreground);
+            pencil.ToolTip = "Edit " + preset.Name;
+            TextBlock label = new TextBlock();
+            label.Text = preset.Name + " x";
+            label.VerticalAlignment = VerticalAlignment.Center;
+            StackPanel content = new StackPanel();
+            content.Orientation = Orientation.Horizontal;
+            content.Children.Add(pencil);
+            content.Children.Add(label);
+            pill.Content = content;
 
             ControlTemplate tpl = new ControlTemplate(typeof(Button));
             FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
@@ -3891,32 +3995,34 @@ namespace CaterpillarOverlay
             tpl.VisualTree = bd;
             pill.Template = tpl;
 
-            pill.MouseEnter += delegate(object s, MouseEventArgs e)
+            MouseEventHandler showDesc = delegate(object s, MouseEventArgs e)
             {
                 _traitLabel.Text = preset.Name + ": " + preset.Desc + " (click to remove)";
+            };
+            pill.MouseEnter += showDesc;
+            pencil.MouseLeave += showDesc;
+            pencil.MouseEnter += delegate(object s, MouseEventArgs e)
+            {
+                _traitLabel.Text = "Edit " + preset.Name;
             };
             pill.MouseLeave += delegate(object s, MouseEventArgs e)
             {
                 UpdateTraitSummary();
             };
-            CheckBox tick = MakeLibraryTick(preset);
-            StackPanel entry = new StackPanel();
-            entry.Orientation = Orientation.Horizontal;
-            entry.Children.Add(tick);
-            entry.Children.Add(pill);
-
+            pencil.Click += delegate(object s, RoutedEventArgs e)
+            {
+                e.Handled = true;   // or the button around it would remove the caterpillar
+                EditCustomCaterpillar(preset, pill);
+            };
             pill.Click += delegate(object s, RoutedEventArgs e)
             {
                 RemoveMonsterByKey(preset.Key);
-                _libraryTicks.Remove(tick);
-                _customRow.Children.Remove(entry);
+                _customRow.Children.Remove(pill);
                 if (_customRow.Children.Count == 0) _customRow.Visibility = Visibility.Collapsed;
                 UpdateTraitSummary();
             };
 
-            _libraryTicks.Add(tick);
-            _customRow.Children.Add(entry);
-            _customRow.Visibility = Visibility.Visible;
+            return pill;
         }
 
         private void OnHudDragDown(object sender, MouseButtonEventArgs e)
