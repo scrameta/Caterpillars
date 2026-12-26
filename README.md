@@ -82,7 +82,11 @@ In the designer you can set a name, choose a colour, and combine any of the char
 | Sparkly | Shimmers with star sparkles |
 | Glow | Shines light all around. Strong colours turn neon, light ones stay light |
 
-Each custom caterpillar gets a button in the menu. Click the button to remove it. Custom caterpillars and other settings are not saved, so they are gone when you exit.
+Each custom caterpillar gets a button in the menu. Click the button to remove it.
+
+To keep one you like, tick the little box next to its button. That saves its name, colour and characteristics in your library; untick it to take it out again. Next time, press **Choose from library** in the designer and click a saved caterpillar to fill everything in, then change what you like or spawn it as it is. The **x** on a saved caterpillar removes it from the library.
+
+Caterpillars you don't tick, and other settings, are gone when you exit. The library is kept in `%APPDATA%\Caterpillars\library.txt`, so it survives rebuilding or moving the app.
 
 ### Food
 
@@ -100,6 +104,7 @@ Everything is in one C# file, `CaterpillarOverlay.cs`, using WPF for the overlay
 | `NativeMethods` | Windows API calls |
 | `PlatformScanner` | Finds the surfaces on your screen |
 | `ColorWheelControl`, `ScreenColorPicker`, `GlowArt`, `MiniCaterpillarPreview`, `CustomCaterpillarDialog` | The caterpillar designer |
+| `SavedCaterpillar`, `CaterpillarLibrary`, `LibraryDialog` | The library of saved caterpillars |
 | `MainWindow` | The overlay, menu, tray icon, mouse handling, simulation and drawing |
 | `Program` | Entry point |
 | `ExeIcon` | The icon of the `.exe`, as base64 |
@@ -108,7 +113,7 @@ Everything is in one C# file, `CaterpillarOverlay.cs`, using WPF for the overlay
 
 On each rendered frame, `MainWindow` takes the latest surfaces, updates the food, caterpillars and particles, and redraws. Everything that moves has a small layer of its own, so Windows only repaints the parts of the screen that changed. Each caterpillar is always in one of nine states: `walk`, `idle`, `jump`, `eat`, `drink`, `sleep`, `cry`, `drag` or `float`. Its traits adjust how it behaves in them.
 
-The app reads window positions and control outlines only to find surfaces, and looks at the pixels on your screen to check which of those edges can really be seen, and while you are using **Pick from screen**. The pixels are never kept or sent anywhere. It has no networking code and writes no files, apart from the temporary icon file while it is being built.
+The app reads window positions and control outlines only to find surfaces, and looks at the pixels on your screen to check which of those edges can really be seen, and while you are using **Pick from screen**. The pixels are never kept or sent anywhere. It has no networking code and writes no files, apart from your library of saved caterpillars and the temporary icon file while it is being built.
 
 ## License
 
