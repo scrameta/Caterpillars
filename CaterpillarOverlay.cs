@@ -2785,8 +2785,8 @@ namespace CaterpillarOverlay
             new TraitOption(TraitFlags.Glow,        "Glow",         "Brightens its colour and shines light all around. Strong colours turn neon, light ones stay light")
         };
 
-        public CustomCaterpillarDialog(int customNumber)
-            : this("custom_" + customNumber, "Buddy " + customNumber, null)
+        public CustomCaterpillarDialog(string key, string defaultName)
+            : this(key, defaultName, null)
         {
         }
 
@@ -3881,7 +3881,7 @@ namespace CaterpillarOverlay
             _dialogOpen = true;
             try
             {
-                CustomCaterpillarDialog dlg = new CustomCaterpillarDialog(_customCounter + 1);
+                CustomCaterpillarDialog dlg = new CustomCaterpillarDialog("custom_" + (_customCounter + 1), NextBuddyName());
                 dlg.Owner = this;
                 bool? ok = dlg.ShowDialog();
                 if (ok == true && dlg.ResultPreset != null)
@@ -3899,6 +3899,24 @@ namespace CaterpillarOverlay
                 _dialogOpen = false;
                 EnsureTopmost();
             }
+        }
+
+        // The first "Buddy" number that no caterpillar on the screen or in the library is using
+        private string NextBuddyName()
+        {
+            HashSet<string> taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Monster m in _monsterList) taken.Add(m.Preset.Name);
+            try
+            {
+                foreach (SavedCaterpillar c in CaterpillarLibrary.Load()) taken.Add(c.Name);
+            }
+            catch (Exception)
+            {
+                // the library can't be read, so go by the screen alone
+            }
+            int n = 1;
+            while (taken.Contains("Buddy " + n)) n++;
+            return "Buddy " + n;
         }
 
         private void EditCustomCaterpillar(MonsterPreset preset, Button pill)
